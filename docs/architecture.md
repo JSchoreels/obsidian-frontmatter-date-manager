@@ -62,7 +62,7 @@ vault 'modify' event
           trackExcalidraw is off), filter rules, empty file, then SHA-256 hash
           vs cache - returns a typed { ignored, reason } the manual command
           turns into a per-cause notice (ignoreReasonToNotice)
-       -> getWriteBlock(): 'markdown' (a dirty Markdown leaf of this file) or
+       -> getWriteBlock(): 'markdown' (a dirty Markdown leaf or focused table in this file) or
           'excalidraw-busy' (a drawing mid-save; short-lived)
           -> defer the whole pass (no write, no hash refresh), reschedule
           'excalidraw' (an open drawing view that is dirty, or whose state
@@ -89,6 +89,8 @@ After every automated write the code stores `file.stat.mtime` in `lastPluginWrit
 ### 5.1a Dirty-editor-buffer write guard (issue #10)
 
 Obsidian's `TextFileView` 3-way-merges any vault write of its own file into the live buffer - fuzzy diff-match-patch, per-hunk failure flags discarded - and shows "modified externally, merging changes automatically", **iff the view's private `dirty` flag is set** when the `modify` arrives. mtime is never consulted there. So `hasUnsavedEditorChanges(file)` - the Markdown half of the `getWriteBlock(file)` gate every write path consults - works like this: it checks **every** Markdown leaf showing the file (one can be clean while another is dirty), reads `dirty` through an `unknown` cast, and **fails closed** - a non-boolean `dirty` falls back to `getViewData() !== cachedRead()`, and an unreadable buffer counts as dirty. The other half, `excalidrawWriteBlock(file)`, does the same for open Excalidraw drawing views, identity first: leaves that cannot be tied to a file (a deferred background tab, a ghost pane, a FileView before `loadFile`) are skipped, and it is not consulted at all for a file the metadataCache knows is not a drawing (issue #22). For a view proven to show the file, idle and mounted must be PROVEN (both semaphores exactly `false`, `excalidrawAPI` an object, `isDirty()` returning exactly `false`), all read through `unknown` casts and failing closed - a dirty drawing reloads from disk on an external write and would lose the user's unsaved strokes.
+
+Even a clean Markdown view can have an active cell. On Obsidian 1.15.1 a frontmatter reload dispatches a `set` transaction that closes the native cell editor. `getWriteBlock` therefore also checks for `.cm-table-widget:focus-within` in the Markdown panes showing the target file. While focus stays in the table, the retry timer checks focus without rereading or hashing the file. Leaving the table lets the next retry run the normal checks.
 
 Per path: `handleFileChange` defers the whole pass (no write, no hash refresh, one coalesced timer, no cap - Obsidian's 2 s autosave clears `dirty` shortly after typing stops); `handleFileOpen` **drops** the `viewed` stamp (it means "at open", so a later write would record a false time); bulk throws `BulkSkipped` and the modal reports the file as skipped. The manual command routes through `processFileWithLock` (which returns the result) so it cannot race the automatic path.
 
